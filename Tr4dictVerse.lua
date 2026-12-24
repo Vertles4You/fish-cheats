@@ -1,5 +1,7 @@
 --[[
-    FishIt Blatant v2.0 — GUI Panel Edition
+    FishIt Blatant v3.0 — FINAL ALL-IN-ONE
+    Fitur: GUI panel, AutoCast, InstantReel (Cast+Catch fix), AutoSell,
+           AutoCatchAura, Speed, Fly, InfJump, ESP, FullBright, Remote Spy
     Upload ke GitHub lu, loader:
     loadstring(game:HttpGet("https://raw.githubusercontent.com/USERNAME/REPO/main/fishit_blatant.lua"))()
 ]]
@@ -9,6 +11,7 @@ local RunService = game:GetService("RunService")
 local UserInput  = game:GetService("UserInputService")
 local Workspace  = game:GetService("Workspace")
 local Lighting   = game:GetService("Lighting")
+local CoreGui    = game:GetService("CoreGui")
 
 local LP   = Players.LocalPlayer
 local Char = LP.Character or LP.CharacterAdded:Wait()
@@ -37,7 +40,7 @@ local CFG = {
 }
 
 -- ============================================================
--- BYPASS
+-- BYPASS ANTI-CHEAT
 -- ============================================================
 local function bypass()
     if getgenv then
@@ -49,23 +52,54 @@ local function bypass()
         Hum:SetStateEnabled(Enum.HumanoidStateType.FallingDown, false)
         Hum:SetStateEnabled(Enum.HumanoidStateType.Ragdoll, false)
     end)
+    pcall(function()
+        local mt = getrawmetatable(game)
+        local old = mt.__namecall
+        setreadonly(mt, false)
+        mt.__namecall = newcclosure(function(self, ...)
+            if getnamecallmethod() == "TakeDamage" and self == Hum then return end
+            return old(self, ...)
+        end)
+        setreadonly(mt, true)
+    end)
 end
 
 -- ============================================================
 -- REMOTE FINDER
 -- ============================================================
-local function findRemote(kw)
+local function findAllRemotes(keyword)
+    local list = {}
     for _, o in next, game:GetDescendants() do
-        if (o:IsA("RemoteEvent") or o:IsA("RemoteFunction")) and o.Name:lower():find(kw:lower(), 1, true) then
-            return o
+        if (o:IsA("RemoteEvent") or o:IsA("RemoteFunction")) and o.Name:lower():find(keyword:lower(), 1, true) then
+            table.insert(list, o)
         end
     end
+    return list
 end
 
-local CastRemote = findRemote("Cast") or findRemote("Fish") or findRemote("Reel")
-local SellRemote = findRemote("Sell") or findRemote("Jual")
-local BuyRemote  = findRemote("Buy")  or findRemote("Purchase")
-local QuestRemote= findRemote("Quest") or findRemote("Claim")
+local castRemotes  = findAllRemotes("cast")
+local catchRemotes = findAllRemotes("catch")
+local reelRemotes  = findAllRemotes("reel")
+local sellRemotes  = findAllRemotes("sell")
+local buyRemotes   = findAllRemotes("buy")
+
+-- gabung catch + reel biar cover dua-duanya
+local catchAll = {}
+for _, r in next, catchRemotes do table.insert(catchAll, r) end
+for _, r in next, reelRemotes  do table.insert(catchAll, r) end
+
+print(string.format("[FishIt] Cast:%d Catch:%d Reel:%d Sell:%d Buy:%d",
+    #castRemotes, #catchRemotes, #reelRemotes, #sellRemotes, #buyRemotes))
+
+local function fire(remote, ...)
+    pcall(function()
+        if remote:IsA("RemoteEvent") then
+            remote:FireServer(...)
+        else
+            remote:InvokeServer(...)
+        end
+    end)
+end
 
 -- ============================================================
 -- MOVE / FLY
@@ -111,7 +145,7 @@ end)
 -- ============================================================
 -- ESP
 -- ============================================================
-local espFolder = Instance.new("Folder", game:GetService("CoreGui"))
+local espFolder = Instance.new("Folder", CoreGui)
 espFolder.Name = "BlatantFishESP"
 
 local function isFish(o)
@@ -175,11 +209,10 @@ task.spawn(function()
                         local pos = o:GetPivot().Position
                         if (HRP.Position - pos).Magnitude <= CFG.CatchRadius then
                             HRP.CFrame = CFrame.new(pos + Vector3.new(0, 4, 0))
-                            if CastRemote then
-                                pcall(function()
-                                    CastRemote:FireServer(o)
-                                    CastRemote:FireServer("Catch", o)
-                                end)
+                            for _, r in next, catchAll do
+                                fire(r)
+                                fire(r, true)
+                                fire(r, o)
                             end
                             break
                         end
@@ -192,23 +225,45 @@ task.spawn(function()
 end)
 
 -- ============================================================
--- AUTO CAST + REEL
+-- AUTO CAST + INSTANT REEL (FIX Cast + Catch)
 -- ============================================================
 task.spawn(function()
     while true do
         if CFG.AutoCast then
             pcall(function()
-                if CastRemote then
-                    CastRemote:FireServer()
-                    if CFG.InstantReel then CastRemote:FireServer("Reel") end
-                else
+                -- CAST
+                for _, r in next, castRemotes do
+                    fire(r)
+                    fire(r, true)
+                    fire(r, "Cast")
+                end
+                if #castRemotes == 0 then
                     for _, t in next, Char:GetChildren() do
                         if t:IsA("Tool") then t:Activate() break end
                     end
                 end
             end)
+
+            task.wait(CFG.CastDelay)
+
+            -- CATCH / INSTANT REEL
+            if CFG.InstantReel then
+                pcall(function()
+                    for _, r in next, catchAll do
+                        fire(r)
+                        fire(r, true)
+                        fire(r, "Catch")
+                        fire(r, "Instant")
+                        fire(r, 1)
+                    end
+                    -- fallback tool deactivate
+                    for _, t in next, Char:GetChildren() do
+                        if t:IsA("Tool") then pcall(function() t:Deactivate() end) end
+                    end
+                end)
+            end
         end
-        task.wait(CFG.CastDelay)
+        task.wait(0.3)
     end
 end)
 
@@ -219,15 +274,48 @@ task.spawn(function()
     while true do
         if CFG.AutoSell then
             pcall(function()
-                if SellRemote then
-                    SellRemote:FireServer()
-                    if SellRemote:IsA("RemoteFunction") then SellRemote:InvokeServer() end
+                for _, r in next, sellRemotes do
+                    fire(r)
+                    if r:IsA("RemoteFunction") then pcall(function() r:InvokeServer() end) end
                 end
             end)
         end
         task.wait(CFG.SellDelay)
     end
 end)
+
+-- ============================================================
+-- REMOTE SPY MINI (toggle)
+-- ============================================================
+local spyActive = false
+local function toggleSpy(state)
+    spyActive = state
+    if not state then return end
+    for _, o in next, game:GetDescendants() do
+        if o:IsA("RemoteEvent") or o:IsA("RemoteFunction") then
+            local mt = getrawmetatable(o)
+            if mt and not mt.__spyHooked then
+                local old = mt.__namecall
+                setreadonly(mt, false)
+                mt.__namecall = newcclosure(function(self, ...)
+                    local method = getnamecallmethod()
+                    if spyActive and (method == "FireServer" or method == "InvokeServer") then
+                        local args = {...}
+                        local argStr = ""
+                        for i, v in next, args do
+                            argStr = argStr .. "[" .. i .. "]=" .. tostring(v) .. " "
+                        end
+                        print(string.format("[SPY] %s | %s | %s", self:GetFullName(), method, argStr))
+                    end
+                    return old(self, ...)
+                end)
+                mt.__spyHooked = true
+                setreadonly(mt, true)
+            end
+        end
+    end
+    print("[SPY] Aktif! Mancing manual 1x, lihat output remote-nya.")
+end
 
 -- ============================================================
 -- GUI PANEL
@@ -237,13 +325,12 @@ local function makeGUI()
     gui.Name = "FishItBlatantGUI"
     gui.ResetOnSpawn = false
     gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-    gui.Parent = game:GetService("CoreGui")
+    gui.Parent = CoreGui
 
-    -- Panel utama
     local frame = Instance.new("Frame")
     frame.Name = "MainPanel"
-    frame.Size = UDim2.new(0, 260, 0, 420)
-    frame.Position = UDim2.new(0, 20, 0.5, -210)
+    frame.Size = UDim2.new(0, 270, 0, 480)
+    frame.Position = UDim2.new(0, 20, 0.5, -240)
     frame.BackgroundColor3 = Color3.fromRGB(18, 18, 24)
     frame.BackgroundTransparency = 0.1
     frame.BorderSizePixel = 0
@@ -255,7 +342,6 @@ local function makeGUI()
     corner.CornerRadius = UDim.new(0, 12)
     corner.Parent = frame
 
-    -- Header
     local header = Instance.new("Frame")
     header.Size = UDim2.new(1, 0, 0, 40)
     header.BackgroundColor3 = Color3.fromRGB(30, 30, 40)
@@ -269,14 +355,13 @@ local function makeGUI()
     title.Size = UDim2.new(1, -40, 1, 0)
     title.Position = UDim2.new(0, 12, 0, 0)
     title.BackgroundTransparency = 1
-    title.Text = "🐟 FishIt Blatant v2.0"
+    title.Text = "🐟 FishIt Blatant v3.0"
     title.TextColor3 = Color3.fromRGB(255, 255, 255)
     title.TextXAlignment = Enum.TextXAlignment.Left
     title.Font = Enum.Font.GothamBold
     title.TextSize = 15
     title.Parent = header
 
-    -- Tombol minimize
     local minBtn = Instance.new("TextButton")
     minBtn.Size = UDim2.new(0, 28, 0, 28)
     minBtn.Position = UDim2.new(1, -34, 0, 6)
@@ -291,7 +376,6 @@ local function makeGUI()
     mCorner.CornerRadius = UDim.new(0, 8)
     mCorner.Parent = minBtn
 
-    -- Scroll content
     local content = Instance.new("ScrollingFrame")
     content.Size = UDim2.new(1, -16, 1, -52)
     content.Position = UDim2.new(0, 8, 0, 44)
@@ -307,7 +391,6 @@ local function makeGUI()
     layout.Padding = UDim.new(0, 6)
     layout.Parent = content
 
-    -- Toggle pembuat
     local function addToggle(name, key, callback)
         local row = Instance.new("Frame")
         row.Size = UDim2.new(1, 0, 0, 44)
@@ -351,11 +434,8 @@ local function makeGUI()
         end)
     end
 
-    -- Daftar toggle
-    addToggle("Auto Cast + Reel", "AutoCast", function(v)
-        CFG.AutoCast = v
-    end)
-    addToggle("Instant Reel", "InstantReel")
+    addToggle("Auto Cast", "AutoCast")
+    addToggle("Instant Reel (Catch)", "InstantReel")
     addToggle("Auto Sell", "AutoSell")
     addToggle("Auto Catch Aura", "AutoCatchAura")
     addToggle("Speed Hack (80)", "SpeedHack", function(v)
@@ -371,13 +451,13 @@ local function makeGUI()
         applyMove()
     end)
     addToggle("ESP Ikan", "ESP")
+    addToggle("Remote Spy", "Spy", function(v) toggleSpy(v) end)
 
-    -- Tombol minimize aksi
     local minimized = false
     minBtn.MouseButton1Click:Connect(function()
         minimized = not minimized
         content.Visible = not minimized
-        frame.Size = minimized and UDim2.new(0, 260, 0, 40) or UDim2.new(0, 260, 0, 420)
+        frame.Size = minimized and UDim2.new(0, 270, 0, 40) or UDim2.new(0, 270, 0, 480)
         minBtn.Text = minimized and "+" or "−"
     end)
 
@@ -401,4 +481,4 @@ end)
 bypass()
 applyMove()
 makeGUI()
-print("[FishIt Blatant v2.0] GUI Panel loaded! Tap tombol buat on/off fitur.")
+print("[FishIt Blatant v3.0] Loaded! GUI + Cast/Catch fix + Remote Spy aktif.")
